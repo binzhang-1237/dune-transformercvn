@@ -63,6 +63,7 @@ Run training after activation:
 
 ```bash
 python train.py -o option_files/fdhd_beam_2026prod.json -n training_2026prod --sdxl
+python train.py -o option_files/fdhd_beam_2026prod_1Mevents.json -n training_2026prod_1Mevents  -e 16000
 python train.py -o option_files/fdhd_beam_2018prod_aiml_tutorial_2025_04_21.json -n tutorial_dense --sdxl
 ```
 

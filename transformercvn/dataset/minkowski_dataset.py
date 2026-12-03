@@ -1,5 +1,7 @@
 from typing import Tuple, List, Optional
 
+import os
+
 import h5py
 import numba
 import numpy as np
@@ -86,6 +88,34 @@ class MinkowskiCollection:
         )
 
 
+class HDF5Array:
+    """Read HDF5 slices lazily, with a separate file handle per process."""
+
+    def __init__(self, path, key):
+        self.path = os.path.abspath(path)
+        self.key = key
+        self._file = None
+        self._pid = None
+
+    def __getitem__(self, index):
+        pid = os.getpid()
+
+        if self._file is None or self._pid != pid:
+            if self._file is not None:
+                self._file.close()
+
+            self._file = h5py.File(self.path, "r")
+            self._pid = pid
+
+        return self._file[self.key][index]
+
+    def __getstate__(self):
+        state = self.__dict__.copy()
+        state["_file"] = None
+        state["_pid"] = None
+        return state
+
+
 class MinkowskiDataset(Dataset):
     def __init__(self, data_file: str, limit_index=1.0, event_current_targets: bool = False, load_full_dataset: bool = False):
         super(MinkowskiDataset, self).__init__()
@@ -153,20 +183,30 @@ class MinkowskiDataset(Dataset):
             self.event_pixels_values = torch.from_numpy(file["event_pixels_values"][self.min_event_index:self.max_event_index])
 
         else:
-            self.prong_pixels_coordinates = np.memmap(data_file, mode='r', shape=file["prong_pixels_coordinates"].shape,
-                                                      offset=file["prong_pixels_coordinates"].id.get_offset(),
-                                                      dtype=file["prong_pixels_coordinates"].dtype)
-            self.prong_pixels_values = np.memmap(data_file, mode='r', shape=file["prong_pixels_values"].shape,
-                                                 offset=file["prong_pixels_values"].id.get_offset(),
-                                                 dtype=file["prong_pixels_values"].dtype)
-            self.event_pixels_coordinates = np.memmap(data_file, mode='r', shape=file["event_pixels_coordinates"].shape,
-                                                      offset=file["event_pixels_coordinates"].id.get_offset(),
-                                                      dtype=file["event_pixels_coordinates"].dtype)
-            self.event_pixels_values = np.memmap(data_file, mode='r', shape=file["event_pixels_values"].shape,
-                                                 offset=file["event_pixels_values"].id.get_offset(),
-                                                 dtype=file["event_pixels_values"].dtype)
+            for key in (
+                "prong_pixels_coordinates",
+                "prong_pixels_values",
+                "event_pixels_coordinates",
+                "event_pixels_values",
+            ):
+                dataset = file[key]
+                offset = dataset.id.get_offset()
+
+                if offset is not None:
+                    pixels = np.memmap(
+                        data_file,
+                        mode="r",
+                        shape=dataset.shape,
+                        offset=offset,
+                        dtype=dataset.dtype,
+                    )
+                else:
+                    pixels = HDF5Array(data_file, key)
+
+                setattr(self, key, pixels)
 
         self.full_pixel_shape = file["full_pixels_shape"][:]
+        file.close()
 
         self.num_events, self.max_particles, self.num_features = self.features.shape
         self.num_extra = self.extra.shape[1]
