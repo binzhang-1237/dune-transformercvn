@@ -141,18 +141,26 @@ class MinkowskiDataset(Dataset):
         # Find the Train / Validation limits for the given dataset.
         # ---------------------------------------------------------
         limit_index = self.compute_limit_index(limit_index)
-        self.min_limit = limit_index.min()
-        self.max_limit = limit_index.max()
+        rng = np.random.default_rng(42)
+        event_order = rng.permutation(self.num_events)
+        selected_indices = np.sort(event_order[limit_index])
+        self.min_limit = selected_indices[0]
+        self.max_limit = selected_indices[-1]
+        local_indices = selected_indices - self.min_limit
+
+        def read_selected(key):
+            data = file[key][self.min_limit:self.max_limit + 1]
+            return data[local_indices]
 
         # ----------------------------------------------------
         # Load basic data from the HDF5 file and into PyTorch.
         # ----------------------------------------------------
-        self.features = torch.from_numpy(file["features"][self.min_limit:self.max_limit])
-        self.extra = torch.from_numpy(file["extra"][self.min_limit:self.max_limit])
+        self.features = torch.from_numpy(read_selected("features"))
+        self.extra = torch.from_numpy(read_selected("extra"))
 
-        self.prong_mask = torch.from_numpy(file["prong_mask"][self.min_limit:self.max_limit])
-        self.event_targets = torch.from_numpy(file["event_target"][self.min_limit:self.max_limit])
-        self.prong_targets = torch.from_numpy(file["prong_target"][self.min_limit:self.max_limit])
+        self.prong_mask = torch.from_numpy(read_selected("prong_mask"))
+        self.event_targets = torch.from_numpy(read_selected("event_target"))
+        self.prong_targets = torch.from_numpy(read_selected("prong_target"))
 
         if event_current_targets:
             current_targets = np.zeros_like(self.event_targets)
@@ -165,12 +173,12 @@ class MinkowskiDataset(Dataset):
         # -----------------------------
         # Load sparse pixel data.
         # -----------------------------
-        self.prong_compressed_index = file["prong_compressed_index"][self.min_limit:self.max_limit]
+        self.prong_compressed_index = read_selected("prong_compressed_index")
         self.min_prong_index = self.prong_compressed_index[0, 0]
         self.max_prong_index = self.prong_compressed_index[-1, -1]
         self.prong_pixels_shape = file["prong_pixels_shape"][:]
 
-        self.event_compressed_index = file["event_compressed_index"][self.min_limit:self.max_limit]
+        self.event_compressed_index = read_selected("event_compressed_index")
         self.min_event_index = self.event_compressed_index[0, 0]
         self.max_event_index = self.event_compressed_index[-1, -1]
         self.event_pixels_shape = file["event_pixels_shape"][:]
